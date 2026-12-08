@@ -387,3 +387,62 @@ def _part_4_milestone():
     m, before_txt, after_txt = run_train_loop(SingleHeadLM(), max_iters, eval_interval, learning_rate, batch_size, block_size)
 
 
+def _part_5_milestone():
+
+    # === Part E: Multi-head attention (1:21:59) ===
+    # --- Step E1: MultiHeadAttention: heads side by side ---
+    class MultiHeadAttention(nn.Module):
+        """ multiple heads of self-attention in parallel """
+
+        def __init__(self, num_heads, head_size):
+            super().__init__()
+            # your code: self.heads, num_heads heads in a ModuleList
+            self.heads = nn.ModuleList(Head(head_size) for _ in range(num_heads))
+            print(self.heads)
+
+        def forward(self, x):
+            # your code: run every head and join the outputs on the channel dimension
+            print(x.shape, (self.heads[0](x)).shape)
+            outs = [head(x) for head in self.heads]
+            out = torch.cat(outs, dim=-1)
+            print(outs[0].shape, out.shape)
+            return out
+
+    # --- Step E2: Train 4-head MultiHeadAttention and compare ---
+    # Editable training knobs
+    batch_size = 32
+    block_size = 8
+    max_iters = 5000
+    eval_interval = 500
+    learning_rate = 1e-3
+    n_embd = 32
+    n_head = 4
+
+    class MultiHeadLM(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.token_embedding_table = nn.Embedding(vocab_size, n_embd) # (, ) -> (, n_embd)
+            self.position_embedding_table = nn.Embedding(block_size, n_embd) # (, ) -> (, n_embd)
+            # your code: replace single head with MultiHeadAttention(n_head, n_embd // n_head)
+            self.sa_heads = MultiHeadAttention(n_head, n_embd // n_head) # -> (, n_embd // n_head * n_head)
+            self.lm_head = nn.Linear(n_embd, vocab_size) # (, n_embd) -> (, vocab_sisze)
+
+        def forward(self, idx, targets=None):
+            B, T = idx.shape
+            x = self.token_embedding_table(idx) + self.position_embedding_table(torch.arange(T, device=idx.device))
+            x = self.sa_heads(x)
+            logits = self.lm_head(x)
+            loss = None if targets is None else F.cross_entropy(logits.view(B * T, -1), targets.view(B * T))
+            return logits, loss
+
+        def generate(self, idx, max_new_tokens):
+            for _ in range(max_new_tokens):
+                logits, _ = self(idx[:, -block_size:])
+                probs = F.softmax(logits[:, -1, :], dim=-1)
+                idx = torch.cat((idx, torch.multinomial(probs, num_samples=1)), dim=1)
+            return idx
+
+    torch.manual_seed(1337)
+    m, before_txt, after_txt = run_train_loop(MultiHeadLM(), max_iters, eval_interval, learning_rate, batch_size, block_size)
+
+
