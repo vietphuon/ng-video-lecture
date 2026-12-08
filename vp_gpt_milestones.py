@@ -577,3 +577,94 @@ def _part_7_milestone():
     m, before_txt, after_txt = run_train_loop(ResidualBlocksLM(), max_iters, eval_interval, learning_rate, batch_size, block_size)
 
 
+def _part_8_milestone():
+
+    # === Part H: LayerNorm (1:32:52) ===
+    # --- Step H1: LayerNorm1d: normalize each row, not each column ---
+    # Setup context from lecture:
+    # import torch
+    # import torch.nn.functional as F
+    class LayerNorm1d:  # (used to be BatchNorm1d)
+
+        def __init__(self, dim, eps=1e-5, momentum=0.1):
+            self.eps = eps
+            self.gamma = torch.ones(dim)
+            self.beta = torch.zeros(dim)
+
+        def __call__(self, x):
+            # calculate the forward pass
+            print(x.shape)
+            x = self.gamma * x + self.beta
+            # your code: xmean and xvar, now over each row
+            xmean = x.mean(dim=-1, keepdim=True)
+            xvar = x.var(dim=-1, keepdim=True)
+            xhat = (x - xmean) / torch.sqrt(xvar + self.eps)  # normalize to unit variance
+            self.out = self.gamma * xhat + self.beta
+            return self.out
+
+        def parameters(self):
+            return [self.gamma, self.beta]
+
+    # --- Step H2: Pre-norm: a LayerNorm before each sublayer ---
+    class Block(nn.Module):
+        """ Transformer block: communication followed by computation """
+
+        def __init__(self, n_embd, n_head):
+            super().__init__()
+            head_size = n_embd // n_head
+            self.sa = MultiHeadAttention(n_head, head_size)
+            self.ffwd = FeedFoward(n_embd)
+            # your code: two LayerNorms, ln1 and ln2
+            self.ln1 = nn.LayerNorm(n_embd)
+            self.ln2 = nn.LayerNorm(n_embd)
+
+        def forward(self, x):
+            # your code: the two residual steps, each with a LayerNorm first
+            print(x.shape)
+            x = self.sa(self.ln1(x)) + x
+            x = self.ffwd(self.ln2(x)) + x
+            print(x.shape)
+            return x
+
+    # --- Step H3: Train Pre-Norm LayerNorm Blocks and compare ---
+    # Editable training knobs
+    batch_size = 32
+    block_size = 8
+    max_iters = 5000
+    eval_interval = 500
+    learning_rate = 1e-3
+    n_embd = 32
+    n_head = 4
+    n_layer = 3
+
+    class PreNormLM(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
+            self.position_embedding_table = nn.Embedding(block_size, n_embd)
+            self.blocks = nn.Sequential(*[Block(n_embd, n_head=n_head) for _ in range(n_layer)])
+            # your code: add the final LayerNorm self.ln_f
+            self.ln_f = nn.LayerNorm(n_embd)
+            self.lm_head = nn.Linear(n_embd, vocab_size)
+
+        def forward(self, idx, targets=None):
+            B, T = idx.shape
+            x = self.token_embedding_table(idx) + self.position_embedding_table(torch.arange(T, device=idx.device))
+            x = self.blocks(x)
+            # your code: apply self.ln_f right before lm_head
+            x = self.ln_f(x)
+            logits = self.lm_head(x)
+            loss = None if targets is None else F.cross_entropy(logits.view(B * T, -1), targets.view(B * T))
+            return logits, loss
+
+        def generate(self, idx, max_new_tokens):
+            for _ in range(max_new_tokens):
+                logits, _ = self(idx[:, -block_size:])
+                probs = F.softmax(logits[:, -1, :], dim=-1)
+                idx = torch.cat((idx, torch.multinomial(probs, num_samples=1)), dim=1)
+            return idx
+
+    torch.manual_seed(1337)
+    m, before_txt, after_txt = run_train_loop(PreNormLM(), max_iters, eval_interval, learning_rate, batch_size, block_size)
+
+
