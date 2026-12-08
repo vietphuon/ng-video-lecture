@@ -446,3 +446,75 @@ def _part_5_milestone():
     m, before_txt, after_txt = run_train_loop(MultiHeadLM(), max_iters, eval_interval, learning_rate, batch_size, block_size)
 
 
+def _part_6_milestone():
+
+    # === Part F: Feed-forward (1:24:25) ===
+    # --- Step F1: FeedFoward: a Linear and a ReLU per token ---
+    # Setup context from lecture:
+    # import torch
+    # import torch.nn as nn
+    # from torch.nn import functional as F
+    # 
+    # # a tiny config, so each run is fast; tokens are random ids, not Shakespeare
+    # vocab_size = 65
+    # batch_size = 4
+    # block_size = 8
+    # n_embd = 32
+    # torch.manual_seed(1337)
+    # xb = torch.randint(vocab_size, (batch_size, block_size))
+    # yb = torch.randint(vocab_size, (batch_size, block_size))
+    class FeedFoward(nn.Module):
+        """ a simple linear layer followed by a non-linearity """
+
+        def __init__(self, n_embd):
+            super().__init__()
+            self.net = nn.Sequential(
+                # your code: a Linear from n_embd to n_embd, then a ReLU
+                nn.Linear(n_embd, n_embd),
+                nn.ReLU()
+            )
+
+        def forward(self, x):
+            return self.net(x)
+
+    # --- Step F2: Train Multi-Head + Feed-Forward and compare ---
+    # Editable training knobs
+    batch_size = 32
+    block_size = 8
+    max_iters = 5000
+    eval_interval = 500
+    learning_rate = 1e-3
+    n_embd = 32
+    n_head = 4
+
+    class AttnFfwdLM(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
+            self.position_embedding_table = nn.Embedding(block_size, n_embd)
+            self.sa_heads = MultiHeadAttention(n_head, n_embd // n_head)
+            # your code: attach FeedFoward(n_embd) as self.ffwd
+            self.ffwd = FeedFoward(n_embd)
+            self.lm_head = nn.Linear(n_embd, vocab_size)
+
+        def forward(self, idx, targets=None):
+            B, T = idx.shape
+            x = self.token_embedding_table(idx) + self.position_embedding_table(torch.arange(T, device=idx.device))
+            x = self.sa_heads(x)
+            # your code: run self.ffwd(x) right after attention
+            x = self.ffwd(x)
+            logits = self.lm_head(x)
+            loss = None if targets is None else F.cross_entropy(logits.view(B * T, -1), targets.view(B * T))
+            return logits, loss
+
+        def generate(self, idx, max_new_tokens):
+            for _ in range(max_new_tokens):
+                logits, _ = self(idx[:, -block_size:])
+                probs = F.softmax(logits[:, -1, :], dim=-1)
+                idx = torch.cat((idx, torch.multinomial(probs, num_samples=1)), dim=1)
+            return idx
+
+    torch.manual_seed(1337)
+    m, before_txt, after_txt = run_train_loop(AttnFfwdLM(), max_iters, eval_interval, learning_rate, batch_size, block_size)
+
+
