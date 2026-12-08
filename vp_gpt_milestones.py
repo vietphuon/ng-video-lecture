@@ -202,3 +202,56 @@ def _part_2_milestone():
     _ca_sample(before_txt, after_txt)
 
 
+def _part_3_milestone():
+
+    # === Part C: The trick in self-attention (0:42:13) ===
+    # --- Step C1: Version 1: average the past with two loops ---
+    # Setup context from lecture:
+    # import torch
+    # import torch.nn as nn
+    # from torch.nn import functional as F
+    # 
+    # torch.manual_seed(1337)
+    # B, T, C = 4, 8, 2  # batch, time, channels
+    # x = torch.randn(B, T, C)
+    xbow = torch.zeros((B, T, C))
+    for b in range(B):
+        for t in range(T):
+            # your code: xbow[b, t], the mean of x[b] up to and including t
+            print(xbow[b, t].shape, x[b].shape, x[b][:t].shape)
+            print(x[b][:t], x[0, 0])
+            xbow[b, t] = x[b][:t+1].mean(dim=0, keepdim=False)
+
+    # --- Step C2: Version 2: the same averages with one matmul ---
+    # your code: wei, the averaging matrix, then xbow2
+    wei = torch.tril(torch.ones(T, T))
+    wei /= wei.sum(dim=1, keepdim=True)
+    print(wei.shape, x.shape)
+    xbow2 = wei @ x # (8, 8) @ (4, 8, 2) =bc= (4, 8, 8) @ (4, 8, 2) = (4, 8, 2)
+    print(xbow2)
+
+    # --- Step C3: Version 3: masked_fill and softmax ---
+    # your code: wei from zeros, mask the future with -inf, softmax, then xbow3
+    # naive mean x_i / x_j.sum() vs softmax e**x_i / (e**x_j).sum()
+    # mean up to and incl t vs softmax up to and incl t
+    wei = torch.zeros((T, T))
+    tril = torch.tril(torch.ones(T, T))
+    wei = wei.masked_fill(tril == 0, float("-inf"))
+    wei = F.softmax(wei, dim=-1)
+    xbow3 = wei @ x
+
+    # --- Step C4: Version 4: affinities from queries and keys ---
+    # your code: k and q for every token, then wei, the dot product of each query with each key
+    # k, q, v (,32)->(,16); weight (16, 32) pytorch, forward will matmul transpose weight!!!
+    #; x (4, 8, 32)
+    # exp: q(x) = x @ q.weight.T = (4, 8, 32) @ (32, 16) = (4, 8, 32) @ (1, 32, 16) 
+    # = (4, 8, 32) @ (4, 32, 16) = (4, 8, 16). Same for k, v (4, 8, 16)
+    wei = query(x) @ key(x).mT # (x, 8, 8) = (4, 8, 16) @ (4, 16, 8); transpose T fixed batch dim(s)
+    tril = torch.tril(torch.ones(T, T)) # (8, 8)
+    wei = wei.masked_fill(tril == 0, float("-inf")) # -> wei = (x, 8, 8)
+    wei = F.softmax(wei, dim=-1)
+
+    v = value(x) # (4, 8, 16)
+    out = wei @ v # (w1, w2 , 4) @ (4, 8, 16)
+
+
