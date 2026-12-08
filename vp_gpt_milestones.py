@@ -668,3 +668,205 @@ def _part_8_milestone():
     m, before_txt, after_txt = run_train_loop(PreNormLM(), max_iters, eval_interval, learning_rate, batch_size, block_size)
 
 
+def _part_9_milestone():
+
+    # === Part I: The full GPT (1:37:50) ===
+    # --- Step I1: n_layer Blocks and a final LayerNorm ---
+    class GPTLanguageModel(nn.Module):
+
+        def __init__(self):
+            super().__init__()
+            self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
+            self.position_embedding_table = nn.Embedding(block_size, n_embd)
+            # your code: self.blocks, n_layer Blocks in a row, and self.ln_f
+            self.blocks = nn.Sequential(*[Block(n_embd, n_head) for _ in range(n_layer)])
+            self.ln_f = nn.LayerNorm(n_embd)
+            self.lm_head = nn.Linear(n_embd, vocab_size)
+
+        def forward(self, idx, targets=None):
+            B, T = idx.shape
+
+            # idx and targets are both (B,T) tensor of integers
+            tok_emb = self.token_embedding_table(idx)  # (B,T,C)
+            pos_emb = self.position_embedding_table(torch.arange(T, device=idx.device))  # (T,C)
+            x = tok_emb + pos_emb  # (B,T,C)
+            x = self.blocks(x)  # (B,T,C)
+            x = self.ln_f(x)  # (B,T,C)
+            logits = self.lm_head(x)  # (B,T,vocab_size)
+
+            if targets is None:
+                loss = None
+            else:
+                B, T, C = logits.shape
+                logits = logits.view(B * T, C)
+                targets = targets.view(B * T)
+                loss = F.cross_entropy(logits, targets)
+
+            return logits, loss
+
+    # --- Step I2: The full model's forward pass ---
+    class GPTLanguageModel(nn.Module):
+
+        def __init__(self):
+            super().__init__()
+            self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
+            self.position_embedding_table = nn.Embedding(block_size, n_embd)
+            self.blocks = nn.Sequential(*[Block(n_embd, n_head=n_head) for _ in range(n_layer)])
+            self.ln_f = nn.LayerNorm(n_embd)  # final layer norm
+            self.lm_head = nn.Linear(n_embd, vocab_size)
+
+        def forward(self, idx, targets=None):
+            B, T = idx.shape
+
+            # idx and targets are both (B,T) tensor of integers
+            # your code: embeddings, blocks, final norm, logits
+            x = self.token_embedding_table(idx) + self.position_embedding_table(torch.arange(T, device=idx.device))
+            x = self.blocks(x)
+            x = self.ln_f(x)
+            logits = self.lm_head(x)
+
+            if targets is None:
+                loss = None
+            else:
+                B, T, C = logits.shape
+                logits = logits.view(B * T, C)
+                targets = targets.view(B * T)
+                loss = F.cross_entropy(logits, targets)
+
+            return logits, loss
+
+    # --- Step I3: generate: crop context to block_size ---
+    class GPTLanguageModel(nn.Module):
+
+        def __init__(self):
+            super().__init__()
+            self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
+            self.position_embedding_table = nn.Embedding(block_size, n_embd)
+            self.blocks = nn.Sequential(*[Block(n_embd, n_head=n_head) for _ in range(n_layer)])
+            self.ln_f = nn.LayerNorm(n_embd)  # final layer norm
+            self.lm_head = nn.Linear(n_embd, vocab_size)
+
+        def forward(self, idx, targets=None):
+            B, T = idx.shape
+
+            # idx and targets are both (B,T) tensor of integers
+            tok_emb = self.token_embedding_table(idx)  # (B,T,C)
+            pos_emb = self.position_embedding_table(torch.arange(T, device=idx.device))  # (T,C)
+            x = tok_emb + pos_emb  # (B,T,C)
+            x = self.blocks(x)  # (B,T,C)
+            x = self.ln_f(x)  # (B,T,C)
+            logits = self.lm_head(x)  # (B,T,vocab_size)
+
+            if targets is None:
+                loss = None
+            else:
+                B, T, C = logits.shape
+                logits = logits.view(B * T, C)
+                targets = targets.view(B * T)
+                loss = F.cross_entropy(logits, targets)
+
+            return logits, loss
+
+        def generate(self, idx, max_new_tokens):
+            for _ in range(max_new_tokens):
+                # your code: crop idx to the last block_size tokens and run self
+                logits, _ = self(idx[:, -block_size:])
+                logits = logits[:, -1, :]  # (B, C)
+                probs = F.softmax(logits, dim=-1)  # (B, C)
+                idx_next = torch.multinomial(probs, num_samples=1)  # (B, 1)
+                idx = torch.cat((idx, idx_next), dim=1)  # (B, T+1)
+            return idx
+
+    # --- Step I4: Dropout in Head, MultiHeadAttention, and FeedFoward ---
+    class Head(nn.Module):
+        """ one head of self-attention """
+
+        def __init__(self, head_size):
+            super().__init__()
+            self.key = nn.Linear(n_embd, head_size, bias=False)
+            self.query = nn.Linear(n_embd, head_size, bias=False)
+            self.value = nn.Linear(n_embd, head_size, bias=False)
+            self.register_buffer("tril", torch.tril(torch.ones(block_size, block_size)))
+            # your code: self.dropout on attention weights
+            self.dropout = nn.Dropout(dropout)
+
+        def forward(self, x):
+            B, T, C = x.shape
+            k = self.key(x)
+            q = self.query(x)
+            wei = q @ k.transpose(-2, -1) * k.shape[-1] ** -0.5
+            wei = wei.masked_fill(self.tril[:T, :T] == 0, float("-inf"))
+            wei = F.softmax(wei, dim=-1)
+            # your code: apply dropout to wei
+            wei = self.dropout(wei)
+            v = self.value(x)
+            out = wei @ v
+            return out
+
+
+    class MultiHeadAttention(nn.Module):
+        """ multiple heads of self-attention in parallel """
+
+        def __init__(self, num_heads, head_size):
+            super().__init__()
+            self.heads = nn.ModuleList([Head(head_size) for _ in range(num_heads)])
+            self.proj = nn.Linear(n_embd, n_embd)
+            self.dropout = nn.Dropout(dropout)
+
+        def forward(self, x):
+            out = torch.cat([h(x) for h in self.heads], dim=-1)
+            # your code: project out and apply dropout
+            out = self.proj(out)
+            out = self.dropout(out)
+            return out
+
+
+    class FeedFoward(nn.Module):
+        """ a simple linear layer followed by a non-linearity """
+
+        def __init__(self, n_embd):
+            super().__init__()
+            self.net = nn.Sequential(
+                nn.Linear(n_embd, 4 * n_embd),
+                nn.ReLU(),
+                nn.Linear(4 * n_embd, n_embd),
+                # your code: dropout at the end of FeedFoward
+                nn.Dropout(dropout)
+            )
+
+        def forward(self, x):
+            return self.net(x)
+
+    # --- Step I5: Train the scaled GPT on M1 and compare the full ladder ---
+    # Editable scaled GPT config (tuned for 8 GB M1 Air, ~8 min full run)
+    batch_size = 32
+    block_size = 128
+    max_iters = 2000
+    eval_interval = 250
+    learning_rate = 3e-4
+    # your code: set scaled model knobs (n_embd=256, n_head=4, n_layer=4, dropout=0.2)
+    n_embd=256
+    n_head=4
+    n_layer=4
+    dropout=0.2
+    torch.manual_seed(1337)
+    model = _build_scaled_gpt(n_embd, n_head, n_layer, block_size, dropout)
+    m, before_txt, after_txt = run_train_loop(model, max_iters, eval_interval, learning_rate, batch_size, block_size, eval_iters=50)
+
+    # --- Step I6: Train Karpathy's exact 10.7M GPT on Colab GPU ---
+    # Karpathy's exact Video 7 GPU config (~10.7M params, ~2-4 min on Colab L4)
+    eval_interval = 500
+    learning_rate = 3e-4
+    # your code: set Karpathy full GPU knobs (batch_size=64, block_size=256, max_iters=5000, n_embd=384, n_head=6, n_layer=6, dropout=0.2)
+    batch_size = 64
+    block_size = 256
+    max_iters = 5000
+    n_embd = 384
+    n_head = 6
+    n_layer = 6
+    dropout = 0.2
+    torch.manual_seed(1337)
+    model = _build_scaled_gpt(n_embd, n_head, n_layer, block_size, dropout)
+    m, before_txt, after_txt = run_train_loop(model, max_iters, eval_interval, learning_rate, batch_size, block_size, eval_iters=200)
+
+
