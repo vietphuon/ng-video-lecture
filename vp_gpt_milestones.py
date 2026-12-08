@@ -255,3 +255,135 @@ def _part_3_milestone():
     out = wei @ v # (w1, w2 , 4) @ (4, 8, 16)
 
 
+def _part_4_milestone():
+
+    # === Part D: Position embeddings and one head (0:58:27) ===
+    # --- Step D1: Token embeddings plus position embeddings ---
+    # Setup context from lecture:
+    # import torch
+    # import torch.nn as nn
+    # from torch.nn import functional as F
+    # 
+    # # a tiny config, so each run is fast; tokens are random ids, not Shakespeare
+    # vocab_size = 65
+    # batch_size = 4
+    # block_size = 8
+    # n_embd = 32
+    # torch.manual_seed(1337)
+    # xb = torch.randint(vocab_size, (batch_size, block_size))
+    # yb = torch.randint(vocab_size, (batch_size, block_size))
+    class BigramLanguageModel(nn.Module):
+
+        def __init__(self):
+            super().__init__()
+            self.token_embedding_table = nn.Embedding(vocab_size, n_embd) # (65, 32)
+            self.position_embedding_table = nn.Embedding(block_size, n_embd) # (8, 32)
+            self.lm_head = nn.Linear(n_embd, vocab_size)
+
+        def forward(self, idx, targets=None):
+            B, T = idx.shape # (4, 5) and idx[i, j] an int in [0, 65)
+            # your code: tok_emb, pos_emb and x, their sum
+            tok_emb = self.token_embedding_table(idx) # (4, 5, 32)
+            print(idx.shape, tok_emb.shape) 
+            pos_emb = self.position_embedding_table(torch.arange(T))
+            print(torch.arange(T), pos_emb.shape)
+            x = tok_emb + pos_emb
+            # print(pos_emb.shape, x.shape)
+            logits = self.lm_head(x)  # (B,T,vocab_size)
+            if targets is None:
+                loss = None
+            else:
+                B, T, C = logits.shape
+                loss = F.cross_entropy(logits.view(B * T, C), targets.view(B * T))
+            return logits, loss
+
+    # --- Step D2: Head: key, query, value and the tril buffer ---
+    class Head(nn.Module):
+        """ one head of self-attention """
+
+        def __init__(self, head_size):
+            super().__init__()
+            # your code: key, query and value layers, and the tril buffer
+            self.query = nn.Linear(n_embd, head_size, bias=False)
+            self.key = nn.Linear(n_embd, head_size, bias=False) # (, n_embd) -> (, head_size)
+            self.value = nn.Linear(n_embd, head_size, bias=False)
+
+            tril = torch.tril(torch.ones(block_size, block_size))
+            self.register_buffer("tril", tril)
+
+        def forward(self, x):
+            B, T, C = x.shape
+            k = self.key(x)  # (B,T,hs)
+            q = self.query(x)  # (B,T,hs)
+            # compute attention scores ("affinities"), scaled by 1/sqrt(head_size)
+            wei = q @ k.transpose(-2, -1) * k.shape[-1] ** -0.5  # (B, T, T)
+            wei = wei.masked_fill(self.tril[:T, :T] == 0, float("-inf"))  # (B, T, T)
+            wei = F.softmax(wei, dim=-1)  # (B, T, T)
+            # perform the weighted aggregation of the values
+            v = self.value(x)  # (B,T,hs)
+            out = wei @ v  # (B, T, hs)
+            return out
+
+    # --- Step D3: Head forward: scaled scores, mask, softmax ---
+    class Head(nn.Module):
+        """ one head of self-attention """
+
+        def __init__(self, head_size):
+            super().__init__()
+            self.key = nn.Linear(n_embd, head_size, bias=False)
+            self.query = nn.Linear(n_embd, head_size, bias=False)
+            self.value = nn.Linear(n_embd, head_size, bias=False)
+            self.register_buffer("tril", torch.tril(torch.ones(block_size, block_size)))
+
+        def forward(self, x):
+            B, T, C = x.shape
+            # your code: k, q, then wei: scaled scores, masked, softmax
+            # perform the weighted aggregation of the values
+            q = self.query(x)
+            k = self.key(x) # (B,T,hs)
+            wei = q @ k.transpose(-1, -2) * (q.shape[-1])**-0.5 # (B,T,hs) @ (B,hs,T) = (B,T,T)
+            masked = self.tril[:T, :T] == 0
+            wei.masked_fill_(masked, float("-inf"))
+            wei = F.softmax(wei, dim=-1)
+            v = self.value(x)  # (B,T,hs)
+            out = wei @ v  # (B, T, hs)
+            return out
+
+    # --- Step D4: Train the 1-head self-attention model and beat bigram ---
+    # Editable training knobs (Karpathy video defaults)
+    batch_size = 32
+    block_size = 8
+    max_iters = 5000
+    eval_interval = 500
+    learning_rate = 1e-3
+    n_embd = 32
+
+    class SingleHeadLM(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
+            self.position_embedding_table = nn.Embedding(block_size, n_embd)
+            # your code: wire one Head of size n_embd into self.sa_head
+            self.sa_head = Head(n_embd)
+            self.lm_head = nn.Linear(n_embd, vocab_size)
+
+        def forward(self, idx, targets=None):
+            B, T = idx.shape
+            x = self.token_embedding_table(idx) + self.position_embedding_table(torch.arange(T, device=idx.device))
+            # your code: pass x through self.sa_head before lm_head
+            x = self.sa_head(x)
+            logits = self.lm_head(x)
+            loss = None if targets is None else F.cross_entropy(logits.view(B * T, -1), targets.view(B * T))
+            return logits, loss
+
+        def generate(self, idx, max_new_tokens):
+            for _ in range(max_new_tokens):
+                logits, _ = self(idx[:, -block_size:])
+                probs = F.softmax(logits[:, -1, :], dim=-1)
+                idx = torch.cat((idx, torch.multinomial(probs, num_samples=1)), dim=1)
+            return idx
+
+    torch.manual_seed(1337)
+    m, before_txt, after_txt = run_train_loop(SingleHeadLM(), max_iters, eval_interval, learning_rate, batch_size, block_size)
+
+
